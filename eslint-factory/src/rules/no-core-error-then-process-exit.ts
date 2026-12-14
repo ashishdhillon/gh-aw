@@ -119,17 +119,9 @@ function isControlTransferStatement(node: TSESTree.Statement): boolean {
   ) {
     return true;
   }
-  // process.exit(...) — any call, regardless of exit code
+  // process.exit(...) — any call, regardless of exit code (dot or computed access)
   if (node.type === AST_NODE_TYPES.ExpressionStatement && node.expression.type === AST_NODE_TYPES.CallExpression) {
-    const callee = node.expression.callee;
-    if (
-      callee.type === AST_NODE_TYPES.MemberExpression &&
-      !callee.computed &&
-      callee.object.type === AST_NODE_TYPES.Identifier &&
-      callee.object.name === "process" &&
-      callee.property.type === AST_NODE_TYPES.Identifier &&
-      callee.property.name === "exit"
-    ) {
+    if (isProcessExitCall(node.expression.callee)) {
       return true;
     }
   }
@@ -137,33 +129,49 @@ function isControlTransferStatement(node: TSESTree.Statement): boolean {
 }
 
 /**
- * Returns true when `node` is `process.exit(expr)` where `expr` evaluates to
- * a non-zero literal integer (e.g. process.exit(1), process.exit(2)).
+ * Returns true when `callee` is `process.exit` or `process["exit"]`.
+ */
+function isProcessExitCall(callee: TSESTree.Expression): boolean {
+  if (callee.type !== AST_NODE_TYPES.MemberExpression) return false;
+  if (callee.object.type !== AST_NODE_TYPES.Identifier || callee.object.name !== "process") return false;
+  const prop = callee.property;
+  const isExitDot = !callee.computed && prop.type === AST_NODE_TYPES.Identifier && prop.name === "exit";
+  const isExitComputed = callee.computed && prop.type === AST_NODE_TYPES.Literal && prop.value === "exit";
+  return isExitDot || isExitComputed;
+}
+
+/**
+ * Returns true when `arg` is a non-zero integer literal or signed unary literal
+ * (e.g. `1`, `2`, `-1`, `+1`). Returns false for `0`, `-0`, `+0`, and dynamic expressions.
+ */
+function isNonZeroIntegerLiteral(arg: TSESTree.CallExpressionArgument): boolean {
+  if (arg.type === AST_NODE_TYPES.Literal) {
+    return typeof arg.value === "number" && Number.isInteger(arg.value) && arg.value !== 0;
+  }
+  if (arg.type === AST_NODE_TYPES.UnaryExpression && (arg.operator === "-" || arg.operator === "+")) {
+    const inner = arg.argument;
+    return inner.type === AST_NODE_TYPES.Literal && typeof inner.value === "number" && Number.isInteger(inner.value) && inner.value !== 0;
+  }
+  return false;
+}
+
+/**
+ * Returns true when `node` is `process.exit(expr)` (dot or computed) where `expr`
+ * evaluates to a non-zero literal integer (e.g. process.exit(1), process.exit(-1)).
  * Returns false for process.exit(0) which is a deliberate clean exit.
  */
 function isProcessExitNonZero(node: TSESTree.Statement): node is TSESTree.ExpressionStatement {
   if (node.type !== AST_NODE_TYPES.ExpressionStatement) return false;
   const expr = node.expression;
   if (expr.type !== AST_NODE_TYPES.CallExpression) return false;
-  const callee = expr.callee;
-  if (
-    callee.type !== AST_NODE_TYPES.MemberExpression ||
-    callee.computed ||
-    callee.object.type !== AST_NODE_TYPES.Identifier ||
-    callee.object.name !== "process" ||
-    callee.property.type !== AST_NODE_TYPES.Identifier ||
-    callee.property.name !== "exit"
-  ) {
-    return false;
-  }
+  if (!isProcessExitCall(expr.callee)) return false;
   // Must have exactly one argument
   if (expr.arguments.length !== 1) return false;
   const arg = expr.arguments[0];
-  // Only match explicit non-zero integer numeric literals (e.g. process.exit(1), process.exit(2)).
+  // Only match explicit non-zero integer numeric literals (including unary -/+ literals).
   // Variables, function calls, and non-numeric literals are not flagged — their runtime value
   // cannot be proven non-zero at static analysis time.
-  if (arg.type !== AST_NODE_TYPES.Literal || typeof arg.value !== "number" || !Number.isInteger(arg.value) || arg.value === 0) return false;
-  return true;
+  return isNonZeroIntegerLiteral(arg);
 }
 
 export const noCoreErrorThenProcessExitRule = createRule({

@@ -46,6 +46,11 @@ describe("no-core-error-then-process-exit", () => {
         `core.error("x"); process.exit(0); process.exit(1);`,
         // process.exit(variable) between error and a later nonzero exit stops scanning (variable terminates process)
         `core.error("x"); process.exit(code); process.exit(1);`,
+        // computed process["exit"](0) acts as a control barrier just like dot access
+        `core.error("x"); process["exit"](0); process.exit(1);`,
+        // signed zero literals are clean exits
+        `core.error("x"); process.exit(-0);`,
+        `core.error("x"); process.exit(+0);`,
       ],
       invalid: [
         {
@@ -108,6 +113,20 @@ describe("no-core-error-then-process-exit", () => {
           // Computed property: core["error"]
           code: `core["error"]("msg"); process.exit(1);`,
           errors: [{ messageId: "noCoreErrorThenProcessExit", suggestions: [{ messageId: "replaceWithSetFailed", output: 'core.setFailed("msg");\n ' }] }],
+        },
+        {
+          // Computed property: process["exit"]
+          code: `core.error("msg"); process["exit"](1);`,
+          errors: [{ messageId: "noCoreErrorThenProcessExit", suggestions: [{ messageId: "replaceWithSetFailed", output: 'core.setFailed("msg");\n ' }] }],
+        },
+        {
+          // Signed/negated non-zero integer literals
+          code: `core.error("fatal"); process.exit(-1);`,
+          errors: [{ messageId: "noCoreErrorThenProcessExit", suggestions: [{ messageId: "replaceWithSetFailed", output: 'core.setFailed("fatal");\n ' }] }],
+        },
+        {
+          code: `core.error("fatal"); process.exit(+2);`,
+          errors: [{ messageId: "noCoreErrorThenProcessExit", suggestions: [{ messageId: "replaceWithSetFailed", output: 'core.setFailed("fatal");\n ' }] }],
         },
         // ── Non-adjacent pairs (intervening statements) ─────────────────────────
         {
