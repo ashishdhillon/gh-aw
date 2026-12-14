@@ -38,24 +38,43 @@ function isFunctionNamedMain(fn: FunctionNode): boolean {
 }
 
 /**
- * Returns true when `node` is an expression statement containing a call to
- * `core.error(...)` (direct, computed, or aliased).
+ * Extracts the underlying `core.error(...)` CallExpression from an expression statement,
+ * unwrapping `await core.error(...)`, `void core.error(...)`, and optional chaining
+ * `core?.error(...)` (`ChainExpression`). Destructured `const { error } = core; error(...)`
+ * is intentionally not matched without full dataflow tracking to avoid false positives on
+ * unrelated `error(...)` helpers.
  */
-function isCoreErrorStatement(node: TSESTree.Statement, sourceCode: SourceCode): node is TSESTree.ExpressionStatement {
-  if (node.type !== AST_NODE_TYPES.ExpressionStatement) return false;
-  const expr = node.expression;
-  if (expr.type !== AST_NODE_TYPES.CallExpression) return false;
+function extractCoreErrorCall(node: TSESTree.Statement, sourceCode: SourceCode): { call: TSESTree.CallExpression; isDirect: boolean } | null {
+  if (node.type !== AST_NODE_TYPES.ExpressionStatement) return null;
+  let expr: TSESTree.Expression = node.expression;
+  let isDirect = true;
+
+  if (expr.type === AST_NODE_TYPES.AwaitExpression) {
+    expr = expr.argument;
+    isDirect = false;
+  } else if (expr.type === AST_NODE_TYPES.UnaryExpression && expr.operator === "void") {
+    expr = expr.argument;
+    isDirect = false;
+  }
+
+  if (expr.type === AST_NODE_TYPES.ChainExpression) {
+    expr = expr.expression;
+    isDirect = false;
+  }
+
+  if (expr.type !== AST_NODE_TYPES.CallExpression) return null;
   const callee = expr.callee;
-  if (callee.type !== AST_NODE_TYPES.MemberExpression) return false;
+  if (callee.type !== AST_NODE_TYPES.MemberExpression) return null;
 
   const obj = callee.object;
   const prop = callee.property;
   const isErrorNonComputed = !callee.computed && prop.type === AST_NODE_TYPES.Identifier && prop.name === "error";
   const isErrorComputed = callee.computed && prop.type === AST_NODE_TYPES.Literal && prop.value === "error";
-  if (!isErrorNonComputed && !isErrorComputed) return false;
-  if (obj.type !== AST_NODE_TYPES.Identifier) return false;
+  if (!isErrorNonComputed && !isErrorComputed) return null;
+  if (obj.type !== AST_NODE_TYPES.Identifier) return null;
 
-  return isCoreLikeIdentifier(obj.name) || isCoreAliasIdentifier(obj, sourceCode);
+  if (!isCoreLikeIdentifier(obj.name) && !isCoreAliasIdentifier(obj, sourceCode)) return null;
+  return { call: expr, isDirect };
 }
 
 /**
@@ -176,7 +195,8 @@ export const noCoreErrorThenProcessExitCodeRule = createRule({
       const reported = new WeakSet<TSESTree.Statement>();
       for (let i = 0; i < stmts.length - 1; i++) {
         const current = stmts[i];
-        if (!isCoreErrorStatement(current, sourceCode)) continue;
+        const extracted = extractCoreErrorCall(current, sourceCode);
+        if (!extracted) continue;
 
         // Scan forward for process.exitCode = nonzero, stopping at setFailed or control-transfer.
         // Adjacent (j === i+1) keeps autofix; non-adjacent reports without suggestion.
@@ -188,12 +208,10 @@ export const noCoreErrorThenProcessExitCodeRule = createRule({
               reported.add(candidate);
               const isAdjacent = j === i + 1;
               // The autofix suggestion is only safe when the pair is at module top level or directly
-              // inside a `main()` entrypoint. Inside helper functions, `return;` only exits the helper
-              // and lets the caller continue. For non-adjacent pairs we omit the suggestion to avoid
-              // a fixer that leaves intervening statements between a deleted exitCode and the new setFailed.
+              // inside a `main()` entrypoint, and the call is a direct non-wrapped `core.error(...)`.
               const enclosingFn = getImmediateEnclosingFunction(current, sourceCode);
-              const errorCall = current.expression as TSESTree.CallExpression;
-              const safeToFix = isAdjacent && (enclosingFn === null || isFunctionNamedMain(enclosingFn)) && hasSingleNonSpreadArgument(errorCall);
+              const errorCall = extracted.call;
+              const safeToFix = extracted.isDirect && isAdjacent && (enclosingFn === null || isFunctionNamedMain(enclosingFn)) && hasSingleNonSpreadArgument(errorCall);
 
               context.report({
                 node: current,

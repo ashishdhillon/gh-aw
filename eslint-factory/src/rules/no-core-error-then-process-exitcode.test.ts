@@ -29,6 +29,8 @@ describe("no-core-error-then-process-exitcode", () => {
         `core.error("msg"); process.exitCode = code;`,
         // Exports between statements break the scan at module scope
         `const helper = 1; core.error("msg"); export { helper }; process.exitCode = 1;`,
+        // Imports between statements also break the scan at module scope
+        `core.error("msg"); import fs from "fs"; process.exitCode = 1;`,
         // process.exit (covered by the sibling rule)
         `core.error("msg"); process.exit(1);`,
         // Not a simple assignment: += is not flagged
@@ -76,6 +78,44 @@ describe("no-core-error-then-process-exitcode", () => {
               suggestions: [{ messageId: "replaceWithSetFailed", output: 'async function main() { core.setFailed("fatal"); return;\n  }' }],
             },
           ],
+        },
+        {
+          // Arrow const main = async () => {} entrypoint — autofix is safe
+          code: `const main = async () => { core.error("fatal"); process.exitCode = 1; };`,
+          errors: [
+            {
+              messageId: "noCoreErrorThenProcessExitCode",
+              suggestions: [{ messageId: "replaceWithSetFailed", output: 'const main = async () => { core.setFailed("fatal"); return;\n  };' }],
+            },
+          ],
+        },
+        {
+          // Nested block inside main() — return; exits main cleanly
+          code: `async function main() { if (x) { core.error("fatal"); process.exitCode = 1; } }`,
+          errors: [
+            {
+              messageId: "noCoreErrorThenProcessExitCode",
+              suggestions: [{ messageId: "replaceWithSetFailed", output: 'async function main() { if (x) { core.setFailed("fatal"); return;\n  } }' }],
+            },
+          ],
+        },
+        {
+          // Non-main named arrow function — no suggestion
+          code: `const runTask = async () => { core.error("fatal"); process.exitCode = 1; };`,
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [] }],
+        },
+        {
+          // Wrapped calls (await, void) and optional chaining (core?.error)
+          code: `async function main() { await core.error("fatal"); process.exitCode = 1; }`,
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [] }],
+        },
+        {
+          code: `void core.error("fatal"); process.exitCode = 1;`,
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [] }],
+        },
+        {
+          code: `core?.error("fatal"); process.exitCode = 1;`,
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [] }],
         },
         {
           // export async function main() should also be recognized as a safe entrypoint
