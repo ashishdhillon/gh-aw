@@ -125,6 +125,19 @@ describe("no-core-error-then-process-exit", () => {
           code: `core.error("fatal"); core.info("a"); core.info("b"); process.exit(1);`,
           errors: [{ messageId: "noCoreErrorThenProcessExit", suggestions: [] }],
         },
+        // ── Module-level nested blocks (no autofix — dropping process.exit would continue past the block) ──
+        {
+          code: `if (!token) { core.error("token missing"); process.exit(1); } runDeploy();`,
+          errors: [{ messageId: "noCoreErrorThenProcessExit", suggestions: [] }],
+        },
+        {
+          code: `try { core.error("fatal"); process.exit(1); } catch (e) {}`,
+          errors: [{ messageId: "noCoreErrorThenProcessExit", suggestions: [] }],
+        },
+        {
+          code: `for (const item of items) { core.error("bad"); process.exit(1); }`,
+          errors: [{ messageId: "noCoreErrorThenProcessExit", suggestions: [] }],
+        },
       ],
     });
   });

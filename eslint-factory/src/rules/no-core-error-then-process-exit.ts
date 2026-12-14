@@ -210,7 +210,11 @@ export const noCoreErrorThenProcessExitRule = createRule({
             // For non-adjacent pairs we omit the suggestion to avoid a fixer that leaves intervening
             // statements between a deleted process.exit and the new setFailed.
             const enclosingFn = getImmediateEnclosingFunction(current, sourceCode);
-            const safeToFix = isAdjacent && (enclosingFn === null || isFunctionNamedMain(enclosingFn));
+            // At module level (enclosingFn === null), omitting `return;` is only safe when the
+            // pair is a direct child of Program. Inside a nested block (e.g. `if (!token) { ... }`),
+            // removing `process.exit(n)` without an exit lets execution continue past the block.
+            const isDirectProgramStatement = enclosingFn === null && current.parent?.type === AST_NODE_TYPES.Program;
+            const safeToFix = isAdjacent && (isDirectProgramStatement || (enclosingFn !== null && isFunctionNamedMain(enclosingFn)));
 
             context.report({
               node: current,
