@@ -59,28 +59,81 @@ function isCoreErrorStatement(node: TSESTree.Statement, sourceCode: SourceCode):
 }
 
 /**
- * Returns true when `node` is `process.exitCode = expr` where `expr` is a
- * non-zero integer literal (e.g. process.exitCode = 1).
- * Returns false for process.exitCode = 0 which is a deliberate clean exit.
+ * Unwraps transparent TypeScript assertion/parenthesis wrappers around an expression
+ * (e.g. `1 as const`) and checks whether it is a non-zero integer literal or signed
+ * unary integer literal (`-1`, `+2`). Unknown identifiers remain valid by design.
+ */
+function isNonZeroIntegerExpression(expr: TSESTree.Expression): boolean {
+  let current: TSESTree.Expression = expr;
+  while (current.type === AST_NODE_TYPES.TSAsExpression || current.type === AST_NODE_TYPES.TSSatisfiesExpression || current.type === AST_NODE_TYPES.TSTypeAssertion) {
+    current = current.expression;
+  }
+  if (current.type === AST_NODE_TYPES.Literal) {
+    return typeof current.value === "number" && Number.isInteger(current.value) && current.value !== 0;
+  }
+  if (current.type === AST_NODE_TYPES.UnaryExpression && (current.operator === "-" || current.operator === "+")) {
+    const inner = current.argument;
+    return inner.type === AST_NODE_TYPES.Literal && typeof inner.value === "number" && Number.isInteger(inner.value) && inner.value !== 0;
+  }
+  return false;
+}
+
+/**
+ * Returns true when `node` is `process.exitCode = expr` or `process["exitCode"] = expr`
+ * where `expr` is a non-zero integer literal (including unary `-1` / `+1`).
+ * Returns false for `0` / `-0` and unknown identifiers.
  */
 function isProcessExitCodeNonZero(node: TSESTree.Statement): node is TSESTree.ExpressionStatement {
   if (node.type !== AST_NODE_TYPES.ExpressionStatement) return false;
   const expr = node.expression;
   if (expr.type !== AST_NODE_TYPES.AssignmentExpression || expr.operator !== "=") return false;
   const left = expr.left;
-  if (
-    left.type !== AST_NODE_TYPES.MemberExpression ||
-    left.computed ||
-    left.object.type !== AST_NODE_TYPES.Identifier ||
-    left.object.name !== "process" ||
-    left.property.type !== AST_NODE_TYPES.Identifier ||
-    left.property.name !== "exitCode"
-  ) {
+  if (left.type !== AST_NODE_TYPES.MemberExpression || left.object.type !== AST_NODE_TYPES.Identifier || left.object.name !== "process") {
     return false;
   }
-  const right = expr.right;
-  if (right.type !== AST_NODE_TYPES.Literal || typeof right.value !== "number" || !Number.isInteger(right.value) || right.value === 0) return false;
-  return true;
+  const prop = left.property;
+  const isExitCodeDot = !left.computed && prop.type === AST_NODE_TYPES.Identifier && prop.name === "exitCode";
+  const isExitCodeComputed = left.computed && prop.type === AST_NODE_TYPES.Literal && prop.value === "exitCode";
+  if (!isExitCodeDot && !isExitCodeComputed) return false;
+
+  return isNonZeroIntegerExpression(expr.right);
+}
+
+/**
+ * Recursively searches conditional or block child statements (e.g. `if (c) { process.exitCode = 1; }`)
+ * for a non-zero `process.exitCode` assignment, without crossing into nested functions or past
+ * a control-transfer / `core.setFailed` barrier.
+ */
+function findNestedProcessExitCodeNonZero(stmt: TSESTree.Statement, sourceCode: SourceCode): TSESTree.ExpressionStatement | null {
+  if (stmt.type === AST_NODE_TYPES.IfStatement) {
+    const inConsequent = findNestedInStatement(stmt.consequent, sourceCode);
+    if (inConsequent) return inConsequent;
+    if (stmt.alternate) {
+      return findNestedInStatement(stmt.alternate, sourceCode);
+    }
+    return null;
+  }
+  if (stmt.type === AST_NODE_TYPES.BlockStatement) {
+    return findNestedInBody(stmt.body, sourceCode);
+  }
+  return null;
+}
+
+function findNestedInStatement(stmt: TSESTree.Statement, sourceCode: SourceCode): TSESTree.ExpressionStatement | null {
+  if (isProcessExitCodeNonZero(stmt)) return stmt;
+  if (stmt.type === AST_NODE_TYPES.BlockStatement) return findNestedInBody(stmt.body, sourceCode);
+  if (stmt.type === AST_NODE_TYPES.IfStatement) return findNestedProcessExitCodeNonZero(stmt, sourceCode);
+  return null;
+}
+
+function findNestedInBody(body: readonly TSESTree.Statement[], sourceCode: SourceCode): TSESTree.ExpressionStatement | null {
+  for (const child of body) {
+    if (isProcessExitCodeNonZero(child)) return child;
+    if (isCoreSetFailedStatement(child, sourceCode) || isControlTransferStatement(child)) return null;
+    const nested = findNestedProcessExitCodeNonZero(child, sourceCode);
+    if (nested) return nested;
+  }
+  return null;
 }
 
 /**
@@ -217,6 +270,19 @@ export const noCoreErrorThenProcessExitCodeRule = createRule({
                       },
                     ]
                   : [],
+              });
+            }
+            break;
+          }
+
+          const nestedExitCode = findNestedProcessExitCodeNonZero(candidate, sourceCode);
+          if (nestedExitCode) {
+            if (!reported.has(nestedExitCode)) {
+              reported.add(nestedExitCode);
+              context.report({
+                node: current,
+                messageId: "noCoreErrorThenProcessExitCode",
+                suggest: [],
               });
             }
             break;

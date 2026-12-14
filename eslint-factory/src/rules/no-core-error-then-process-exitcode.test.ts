@@ -17,6 +17,10 @@ describe("no-core-error-then-process-exitcode", () => {
         `function run() { core.setFailed("msg"); return; }`,
         // process.exitCode = 0 is a clean exit
         `core.error("msg"); process.exitCode = 0;`,
+        // Signed zero literals and computed zero are clean exits
+        `core.error("msg"); process.exitCode = -0;`,
+        `core.error("msg"); process.exitCode = +0;`,
+        `core.error("msg"); process["exitCode"] = 0;`,
         // core.error without process.exitCode assignment
         `core.error("msg");`,
         // process.exitCode = 1 without a preceding core.error
@@ -101,6 +105,21 @@ describe("no-core-error-then-process-exitcode", () => {
           // exitCode = 2 is also flagged
           code: `core.error("critical"); process.exitCode = 2;`,
           errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailed", output: 'core.setFailed("critical");\n ' }] }],
+        },
+        {
+          // Negative integer literal exitCode = -1
+          code: `core.error("x"); process.exitCode = -1;`,
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailed", output: 'core.setFailed("x");\n ' }] }],
+        },
+        {
+          // Computed member access process["exitCode"] = 1
+          code: `core.error("x"); process["exitCode"] = 1;`,
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailed", output: 'core.setFailed("x");\n ' }] }],
+        },
+        {
+          // Conditional nested-block assignment: reported without suggestion
+          code: `core.error("x"); if (c) { process.exitCode = 1; }`,
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [] }],
         },
         {
           // Non-adjacent pair: intervening statement does not defeat detection; no autofix suggestion
