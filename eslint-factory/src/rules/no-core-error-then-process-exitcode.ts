@@ -159,10 +159,17 @@ export const noCoreErrorThenProcessExitCodeRule = createRule({
     schema: [],
     messages: {
       noCoreErrorThenProcessExitCode:
-        "Avoid `core.error()` followed by `process.exitCode = nonzero`. Prefer `core.setFailed(msg)` to signal " +
+        "Avoid `core.error()` followed by `process.exitCode = nonzero` (line {{exitCodeLine}}). Prefer `core.setFailed(msg)` to signal " +
         "action failure; it marks the action failed and allows post-action cleanup hooks to run. " +
         "Unlike `process.exit(1)`, `process.exitCode = 1` does not halt execution immediately.",
-      replaceWithSetFailed: "Replace `core.error(msg); process.exitCode = nonzero` with `core.setFailed(msg)` (at module top level) or `core.setFailed(msg); return;` (inside main()).",
+      noCoreErrorThenProcessExitCodeNonAdjacent:
+        "Avoid `core.error()` followed later by `process.exitCode = nonzero` on line {{exitCodeLine}}. " +
+        "Prefer `core.setFailed(msg)` instead of setting `process.exitCode` separately; no automatic suggestion is offered because intervening statements sit between them.",
+      noCoreErrorThenProcessExitCodeHelper:
+        "Avoid `core.error()` followed by `process.exitCode = nonzero` (line {{exitCodeLine}}) inside a helper function. " +
+        "No automatic suggestion is offered because `return;` would only exit the helper; throw an error or return a failure status so `main()` can call `core.setFailed(msg)`.",
+      replaceWithSetFailedTopLevel: "Replace `core.error(msg); process.exitCode = nonzero` with `core.setFailed(msg)`.",
+      replaceWithSetFailedInMain: "Replace `core.error(msg); process.exitCode = nonzero` with `core.setFailed(msg); return;`.",
     },
   },
   defaultOptions: [],
@@ -195,13 +202,24 @@ export const noCoreErrorThenProcessExitCodeRule = createRule({
               const errorCall = current.expression as TSESTree.CallExpression;
               const safeToFix = isAdjacent && (enclosingFn === null || isFunctionNamedMain(enclosingFn)) && hasSingleNonSpreadArgument(errorCall);
 
+              const isHelperFn = enclosingFn !== null && !isFunctionNamedMain(enclosingFn);
+              const messageId = isHelperFn
+                ? "noCoreErrorThenProcessExitCodeHelper"
+                : !isAdjacent
+                  ? "noCoreErrorThenProcessExitCodeNonAdjacent"
+                  : "noCoreErrorThenProcessExitCode";
+              const suggestionMessageId = enclosingFn !== null ? "replaceWithSetFailedInMain" : "replaceWithSetFailedTopLevel";
+
               context.report({
                 node: current,
-                messageId: "noCoreErrorThenProcessExitCode",
+                messageId,
+                data: {
+                  exitCodeLine: String(candidate.loc.start.line),
+                },
                 suggest: safeToFix
                   ? [
                       {
-                        messageId: "replaceWithSetFailed",
+                        messageId: suggestionMessageId,
                         fix(fixer: TSESLint.RuleFixer) {
                           const args = errorCall.arguments.map(a => sourceCode.getText(a)).join(", ");
                           const callee = errorCall.callee as TSESTree.MemberExpression;

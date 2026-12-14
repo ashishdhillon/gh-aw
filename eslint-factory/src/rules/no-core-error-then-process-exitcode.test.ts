@@ -52,20 +52,20 @@ describe("no-core-error-then-process-exitcode", () => {
         {
           // module top-level: autofix is safe — no caller continues after replacement
           code: `core.error("fatal"); process.exitCode = 1;`,
-          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailed", output: 'core.setFailed("fatal");\n ' }] }],
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailedTopLevel", output: 'core.setFailed("fatal");\n ' }] }],
         },
         {
           code: `core.error("something went wrong"); process.exitCode = 1;`,
-          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailed", output: 'core.setFailed("something went wrong");\n ' }] }],
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailedTopLevel", output: 'core.setFailed("something went wrong");\n ' }] }],
         },
         {
           code: "core.error(`ERROR: ${msg}`); process.exitCode = 1;",
-          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailed", output: "core.setFailed(`ERROR: ${msg}`);\n " }] }],
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailedTopLevel", output: "core.setFailed(`ERROR: ${msg}`);\n " }] }],
         },
         {
           // Inside a named function — no autofix suggestion because return; only exits the helper
           code: `function helper() { core.error("fatal"); process.exitCode = 1; }`,
-          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [] }],
+          errors: [{ messageId: "noCoreErrorThenProcessExitCodeHelper", data: { exitCodeLine: "1" }, suggestions: [] }],
         },
         {
           // Inside main() — autofix is safe
@@ -73,7 +73,8 @@ describe("no-core-error-then-process-exitcode", () => {
           errors: [
             {
               messageId: "noCoreErrorThenProcessExitCode",
-              suggestions: [{ messageId: "replaceWithSetFailed", output: 'async function main() { core.setFailed("fatal"); return;\n  }' }],
+              data: { exitCodeLine: "1" },
+              suggestions: [{ messageId: "replaceWithSetFailedInMain", output: 'async function main() { core.setFailed("fatal"); return;\n  }' }],
             },
           ],
         },
@@ -83,7 +84,8 @@ describe("no-core-error-then-process-exitcode", () => {
           errors: [
             {
               messageId: "noCoreErrorThenProcessExitCode",
-              suggestions: [{ messageId: "replaceWithSetFailed", output: 'export async function main() { core.setFailed("fatal"); return;\n  }' }],
+              data: { exitCodeLine: "1" },
+              suggestions: [{ messageId: "replaceWithSetFailedInMain", output: 'export async function main() { core.setFailed("fatal"); return;\n  }' }],
             },
           ],
         },
@@ -95,29 +97,34 @@ describe("no-core-error-then-process-exitcode", () => {
         {
           // SwitchCase at module top level: autofix is safe (enclosingFn === null)
           code: `switch (x) { case 1: core.error("fatal"); process.exitCode = 1; break; }`,
-          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailed", output: 'switch (x) { case 1: core.setFailed("fatal");\n  break; }' }] }],
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailedTopLevel", output: 'switch (x) { case 1: core.setFailed("fatal");\n  break; }' }] }],
         },
         {
           // exitCode = 2 is also flagged
           code: `core.error("critical"); process.exitCode = 2;`,
-          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailed", output: 'core.setFailed("critical");\n ' }] }],
+          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [{ messageId: "replaceWithSetFailedTopLevel", output: 'core.setFailed("critical");\n ' }] }],
         },
         {
           // Non-adjacent pair: intervening statement does not defeat detection; no autofix suggestion
           code: `core.error("x"); core.info("y"); process.exitCode = 1;`,
-          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [] }],
+          errors: [{ messageId: "noCoreErrorThenProcessExitCodeNonAdjacent", data: { exitCodeLine: "1" }, suggestions: [] }],
         },
         {
           // Two intervening statements
           code: `core.error("fatal"); core.info("a"); core.info("b"); process.exitCode = 1;`,
-          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [] }],
+          errors: [{ messageId: "noCoreErrorThenProcessExitCodeNonAdjacent", data: { exitCodeLine: "1" }, suggestions: [] }],
         },
         {
           // Two consecutive core.error calls before the same process.exitCode: only the first
           // core.error reports (non-adjacent, no autofix) — deduplication prevents a second
           // diagnostic and any conflicting autofix from the adjacent core.error("b").
           code: `core.error("a"); core.error("b"); process.exitCode = 1;`,
-          errors: [{ messageId: "noCoreErrorThenProcessExitCode", suggestions: [] }],
+          errors: [{ messageId: "noCoreErrorThenProcessExitCodeNonAdjacent", data: { exitCodeLine: "1" }, suggestions: [] }],
+        },
+        {
+          // Multiline non-adjacent pair reports the exact line number of process.exitCode
+          code: `core.error("a");\ncore.info("b");\nprocess.exitCode = 1;`,
+          errors: [{ messageId: "noCoreErrorThenProcessExitCodeNonAdjacent", data: { exitCodeLine: "3" }, suggestions: [] }],
         },
       ],
     });
